@@ -1,0 +1,41 @@
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from . import model
+from .schemas import HouseSpecs
+
+app = FastAPI(title="EstiHome API", version="1.0.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.get("/api/health")
+def health():
+    return {"status": "ok"}
+
+
+@app.get("/api/presets")
+def presets():
+    return model.PRESETS
+
+
+@app.get("/api/cases")
+def cases():
+    return model.CASES
+
+
+@app.get("/api/insights")
+def insights():
+    return model.insights()
+
+
+@app.post("/api/predict")
+def predict(specs: HouseSpecs):
+    return model.predict(
+        specs.lt, specs.lb, specs.kt, specs.km, specs.garasi, specs.wilayah
+    )

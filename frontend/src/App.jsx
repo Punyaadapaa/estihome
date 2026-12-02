@@ -15,13 +15,6 @@ import {
   RoomIcon,
   SlidersIcon,
 } from './components/Icons'
-import {
-  DEFAULTS,
-  DEMO_CASES,
-  DEMO_INSIGHTS,
-  DEMO_PRESETS,
-  simulatePredict,
-} from './lib/demoModel'
 
 // Same-origin by default through the Vite proxy; set VITE_API_BASE for a direct URL
 const API = import.meta.env.VITE_API_BASE ?? ''
@@ -33,6 +26,9 @@ const NAV_ITEMS = [
 ]
 
 const REGIONS = ['Tebet', 'Jakarta Selatan']
+
+// Initial house specs, also used by the reset button
+const DEFAULTS = { lt: 165, lb: 217, kt: 4, km: 3, garasi: true, wilayah: 'Tebet' }
 
 const toB = (value) => value / 1e9
 
@@ -50,59 +46,109 @@ const signed = (value) =>
 const signedPct = (value) =>
   `${value >= 0 ? '+' : '−'}${Math.abs(value).toFixed(1).replace('.', ',')}%`
 
+function StatusScreen({ title, detail, onRetry }) {
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-[#18191C] p-6">
+      <div className="w-full max-w-sm rounded-[24px] bg-white p-8 text-center">
+        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-[16px] bg-[#FAF2DE] text-[#18191C]">
+          <BrandMarkIcon />
+        </div>
+        <h1 className="mt-5 text-[20px] font-bold tracking-[-0.02em] text-[#141518]">{title}</h1>
+        <p className="mt-2 text-xs leading-relaxed text-[#6E737D]">{detail}</p>
+        {onRetry && (
+          <button
+            type="button"
+            onClick={onRetry}
+            className="mt-5 rounded-full bg-[#18191C] px-5 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#2A2C31]"
+          >
+            Coba lagi
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
 function App() {
   const [tab, setTab] = useState('Taksir')
   const [navDirection, setNavDirection] = useState('down')
   const [specs, setSpecs] = useState(DEFAULTS)
-  const [apiResult, setApiResult] = useState(null)
-  const [presets, setPresets] = useState(DEMO_PRESETS)
-  const [cases, setCases] = useState(DEMO_CASES)
-  const [insights, setInsights] = useState(DEMO_INSIGHTS)
-  const [liveBackend, setLiveBackend] = useState(false)
+  const [result, setResult] = useState(null)
+  const [presets, setPresets] = useState([])
+  const [cases, setCases] = useState([])
+  const [insights, setInsights] = useState(null)
+  const [status, setStatus] = useState('loading')
+  const [offline, setOffline] = useState(false)
+  const [attempt, setAttempt] = useState(0)
   const [savedComparables, setSavedComparables] = useState({})
+  const readyRef = useRef(false)
+  const specsRef = useRef(specs)
+  const lastGoodSpecs = useRef(specs)
+
+  useEffect(() => {
+    specsRef.current = specs
+  }, [specs])
 
   const specsKey = JSON.stringify(specs)
-  const fallbackResult = useMemo(() => simulatePredict(specs), [specs])
-  const result = apiResult?.key === specsKey ? apiResult.data : fallbackResult
 
-  // Load static reference data from FastAPI if available
-  useEffect(() => {
-    fetch(`${API}/api/presets`)
-      .then((res) => (res.ok ? res.json() : Promise.reject()))
-      .then((data) => {
-        setPresets(data)
-        setLiveBackend(true)
-      })
-      .catch(() => setLiveBackend(false))
-
-    fetch(`${API}/api/cases`)
-      .then((res) => (res.ok ? res.json() : Promise.reject()))
-      .then(setCases)
-      .catch(() => {})
-
-    fetch(`${API}/api/insights`)
-      .then((res) => (res.ok ? res.json() : Promise.reject()))
-      .then(setInsights)
-      .catch(() => {})
-  }, [])
-
-  // Sync with FastAPI when reachable; fallbackResult updates synchronously during render
-  useEffect(() => {
-    const controller = new AbortController()
+  const predict = (body, signal) =>
     fetch(`${API}/api/predict`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: specsKey,
-      signal: controller.signal,
-    })
-      .then((res) => (res.ok ? res.json() : Promise.reject()))
-      .then((data) => {
-        setApiResult({ key: specsKey, data })
-        setLiveBackend(true)
+      body,
+      signal,
+    }).then((res) => (res.ok ? res.json() : Promise.reject(new Error(res.status))))
+
+  // Boot: load reference data and the first prediction together
+  useEffect(() => {
+    readyRef.current = false
+    const controller = new AbortController()
+    const get = (path) =>
+      fetch(`${API}${path}`, { signal: controller.signal }).then((res) =>
+        res.ok ? res.json() : Promise.reject(new Error(res.status)),
+      )
+
+    Promise.all([
+      get('/api/presets'),
+      get('/api/cases'),
+      get('/api/insights'),
+      predict(JSON.stringify(specsRef.current), controller.signal),
+    ])
+      .then(([presetData, caseData, insightData, firstResult]) => {
+        setPresets(presetData)
+        setCases(caseData)
+        setInsights(insightData)
+        setResult(firstResult)
+        setOffline(false)
+        lastGoodSpecs.current = specsRef.current
+        readyRef.current = true
+        setStatus('ready')
       })
-      .catch(() => {})
+      .catch((error) => {
+        if (error.name !== 'AbortError') setStatus('error')
+      })
+
     return () => controller.abort()
-  }, [specsKey])
+  }, [attempt])
+
+  // Re-predict when the specs change
+  useEffect(() => {
+    if (!readyRef.current) return
+    const controller = new AbortController()
+    predict(specsKey, controller.signal)
+      .then((data) => {
+        setResult(data)
+        lastGoodSpecs.current = specsRef.current
+        setOffline(false)
+      })
+      .catch((error) => {
+        if (error.name !== 'AbortError') {
+          setSpecs(lastGoodSpecs.current)
+          setOffline(true)
+        }
+      })
+    return () => controller.abort()
+  }, [specsKey, attempt])
 
   const update = (patch) => setSpecs((current) => ({ ...current, ...patch }))
   const activeIndex = Math.max(
@@ -123,6 +169,28 @@ function App() {
   }
 
   const activeNav = NAV_ITEMS[activeIndex] ?? NAV_ITEMS[0]
+
+  if (status === 'loading') {
+    return (
+      <StatusScreen
+        title="Menghubungkan ke model..."
+        detail="Memuat data dan menjalankan prediksi pertama."
+      />
+    )
+  }
+
+  if (status === 'error' || !result || !insights) {
+    return (
+      <StatusScreen
+        title="API tidak terhubung"
+        detail="Jalankan backend di 127.0.0.1:8000, lalu coba lagi."
+        onRetry={() => {
+          setStatus('loading')
+          setAttempt((value) => value + 1)
+        }}
+      />
+    )
+  }
 
   return (
     <div className="app-frame">
@@ -174,6 +242,19 @@ function App() {
       </aside>
 
       <section className="app-canvas">
+        {offline && (
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#FCEEE9] px-4 py-3 text-xs text-[#141518]">
+            <span className="font-medium">API terputus. Menampilkan hasil terakhir.</span>
+            <button
+              type="button"
+              onClick={() => setAttempt((value) => value + 1)}
+              className="rounded-full bg-white px-3 py-1.5 font-semibold shadow-[0_1px_3px_rgba(20,21,24,0.08)]"
+            >
+              Coba lagi
+            </button>
+          </div>
+        )}
+
         <header className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <h1
             key={tab}
@@ -208,8 +289,10 @@ function App() {
             </div>
 
             <div className="inline-flex items-center gap-1.5 rounded-full bg-[#F6F7F9] px-3 py-1.5 text-[11px] font-semibold text-[#141518]">
-              <span className="h-2 w-2 rounded-full bg-[#22A06B]" />
-              <span>{liveBackend ? 'Live' : 'Demo'}</span>
+              <span
+                className={`h-2 w-2 rounded-full ${offline ? 'bg-[#D94E4E]' : 'bg-[#22A06B]'}`}
+              />
+              <span>{offline ? 'Offline' : 'Live'}</span>
             </div>
           </div>
         </header>
@@ -236,6 +319,7 @@ function App() {
             {tab === 'Insight' && (
               <InsightView
                 insights={insights}
+                presets={presets}
                 onTryPreset={(preset) => {
                   update({
                     lt: preset.lt,
@@ -1245,7 +1329,9 @@ function TantangModelView({ cases }) {
   )
 }
 
-function InsightView({ insights, onTryPreset }) {
+function InsightView({ insights, presets, onTryPreset }) {
+  const luxuryPreset = presets.find((item) => item.name === 'Rumah mewah')
+  const tinyPreset = presets.find((item) => item.name === 'Rumah mungil')
   const mlr = insights.models.find((m) => m.name.startsWith('MLR')) ?? insights.models[2]
   const maxR2 = Math.max(...insights.models.map((m) => m.r2), 0.01)
   const maxCoef = Math.max(...insights.coefficients.map((c) => Math.abs(c.coefficient)), 1)
@@ -1486,15 +1572,17 @@ function InsightView({ insights, onTryPreset }) {
           <div className="relative z-10 mt-6 flex flex-wrap gap-2.5">
             <button
               type="button"
-              onClick={() => onTryPreset(DEMO_PRESETS[3])}
-              className="rounded-full bg-[#BFD8FF] px-5 py-2.5 text-xs font-bold text-[#141518] transition-colors hover:bg-[#D6E6FF]"
+              onClick={() => onTryPreset(luxuryPreset)}
+              disabled={!luxuryPreset}
+              className="rounded-full bg-[#BFD8FF] px-5 py-2.5 text-xs font-bold text-[#141518] transition-colors hover:bg-[#D6E6FF] disabled:cursor-not-allowed disabled:opacity-50"
             >
               Uji Kasus Rumah Mewah
             </button>
             <button
               type="button"
-              onClick={() => onTryPreset(DEMO_PRESETS[2])}
-              className="rounded-full border border-white/20 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-white/10"
+              onClick={() => onTryPreset(tinyPreset)}
+              disabled={!tinyPreset}
+              className="rounded-full border border-white/20 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-50"
             >
               Uji Rumah Mungil
             </button>

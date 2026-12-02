@@ -85,7 +85,7 @@ def nearest_distance(z: np.ndarray) -> float:
     return float(np.sqrt(((matrix - z) ** 2).sum(axis=1)).min())
 
 
-def comparables(z: np.ndarray, wilayah: str, k: int = 3) -> list:
+def comparables(z: np.ndarray, wilayah: str, k: int = 4) -> list:
     subset = train[train["WILAYAH"] == wilayah]
     matrix = subset[FEATURES].to_numpy()
     distance = np.sqrt(((matrix - z) ** 2).sum(axis=1))

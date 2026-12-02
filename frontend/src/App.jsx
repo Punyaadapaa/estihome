@@ -23,8 +23,8 @@ import {
   simulatePredict,
 } from './lib/demoModel'
 
-// Backend base URL, override with VITE_API_BASE when needed
-const API = import.meta.env.VITE_API_BASE ?? 'http://127.0.0.1:8000'
+// Same-origin by default through the Vite proxy; set VITE_API_BASE for a direct URL
+const API = import.meta.env.VITE_API_BASE ?? ''
 
 const NAV_ITEMS = [
   { id: 'Taksir', title: 'Taksir Harga', icon: GridNavIcon },

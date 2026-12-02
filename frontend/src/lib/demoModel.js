@@ -24,7 +24,7 @@ export const DEMO_CASES = [
     km: 4,
     garasi: true,
     actual: 4.6e9,
-    predicted: 4.84e9,
+    predicted: 4.8429e9,
     lesson: 'Spesifikasi mendekati median Tebet. Model MLR hanya meleset sekitar 5% dari harga penawaran.',
   },
   {
@@ -36,7 +36,7 @@ export const DEMO_CASES = [
     km: 4,
     garasi: true,
     actual: 13.0e9,
-    predicted: 12.42e9,
+    predicted: 13.1556e9,
     lesson: 'Segmen menengah dengan distribusi data rapat adalah area kerja model yang paling konsisten.',
   },
   {
@@ -48,7 +48,7 @@ export const DEMO_CASES = [
     km: 4,
     garasi: true,
     actual: 24.3e9,
-    predicted: 38.2e9,
+    predicted: 65.3800e9,
     lesson: 'Pada lahan sangat besar, hubungan luas dan harga tidak lagi linear sehingga model overestimasi berat.',
   },
   {
@@ -60,7 +60,7 @@ export const DEMO_CASES = [
     km: 2,
     garasi: false,
     actual: 0.43e9,
-    predicted: -0.47e9,
+    predicted: -0.7368e9,
     lesson: 'Prediksi mentah bernilai negatif; tanpa pembatasan ke nol, regresi linear tidak masuk akal di ekor bawah.',
   },
 ]
@@ -69,38 +69,38 @@ export const DEMO_INSIGHTS = {
   train_n: 1499,
   test_n: 375,
   models: [
-    { name: 'Baseline (Mean)', r2: 0.0, mae: 7.82e9, rmse: 13.14e9 },
-    { name: 'SLR (Luas Tanah)', r2: 0.421, mae: 5.72e9, rmse: 10.81e9 },
-    { name: 'MLR (5 Fitur)', r2: 0.597, mae: 4.26e9, rmse: 9.92e9 },
+    { name: 'Baseline', r2: -0.002, mae: 9.51e9, rmse: 15.65e9 },
+    { name: 'SLR (LT)', r2: 0.494, mae: 4.92e9, rmse: 11.12e9 },
+    { name: 'MLR (5 fitur)', r2: 0.597, mae: 4.26e9, rmse: 9.92e9 },
   ],
   regions: [
-    { name: 'Tebet', n: 142, median: 4.5e9, mae: 1.84e9, r2: 0.844 },
-    { name: 'Jakarta Selatan', n: 233, median: 8.75e9, mae: 5.73e9, r2: 0.491 },
+    { name: 'Tebet', n: 189, median: 5.0e9, mae: 1.73e9, r2: 0.844 },
+    { name: 'Jakarta Selatan', n: 186, median: 12.75e9, mae: 6.83e9, r2: 0.491 },
   ],
   coefficients: [
-    { name: 'Luas tanah', coefficient: 5.35e9, significance: 'p < 0.001', significant: true },
-    { name: 'Luas bangunan', coefficient: 4.55e9, significance: 'p < 0.001', significant: true },
-    { name: 'Kamar mandi', coefficient: 1.45e9, significance: 'p = 0.008', significant: true },
-    { name: 'Garasi', coefficient: 1.05e9, significance: 'p = 0.102', significant: false },
-    { name: 'Kamar tidur', coefficient: -0.35e9, significance: 'p = 0.213', significant: false },
+    { name: 'Luas tanah', coefficient: 10.43e9, significance: 'p < 0.001', significant: true },
+    { name: 'Luas bangunan', coefficient: 3.59e9, significance: 'p < 0.001', significant: true },
+    { name: 'Kamar tidur', coefficient: -0.52e9, significance: 'p = 0.213', significant: false },
+    { name: 'Kamar mandi', coefficient: 1.12e9, significance: 'p = 0.008', significant: true },
+    { name: 'Garasi', coefficient: 1.09e9, significance: 'p = 0.102', significant: false },
   ],
 }
 
 // Scaler parameters from preprocessing notebook
 const MEAN = { lt: 381.06, lb: 377.78, kt: 4.56, km: 3.75 }
 const SD = { lt: 434.65, lb: 368.73, kt: 1.83, km: 1.74 }
-const INTERCEPT = 9.05e9
+const INTERCEPT = 11.50015809251375e9
 const COEF = {
-  lt: 5.35e9,
-  lb: 4.55e9,
-  kt: -0.35e9,
-  km: 1.45e9,
-  garasi: 1.05e9,
+  lt: 10.425832353165068e9,
+  lb: 3.5938896276796575e9,
+  kt: -0.5177573649573382e9,
+  km: 1.121882994062613e9,
+  garasi: 1.0879387643460941e9,
 }
 
 const RATIO_Q = {
-  Tebet: { p10: 0.72, p25: 0.84, p75: 1.15, p90: 1.32 },
-  'Jakarta Selatan': { p10: 0.58, p25: 0.74, p75: 1.24, p90: 1.56 },
+  Tebet: { p10: 0.584920036937195, p25: 0.7419963416057489, p75: 1.0714683017976698, p90: 1.2865600763655785 },
+  'Jakarta Selatan': { p10: 0.583327364446687, p25: 0.7225479747599585, p75: 1.1902978868454661, p90: 1.5345991789180677 },
 }
 
 const SAMPLE_POOL = {

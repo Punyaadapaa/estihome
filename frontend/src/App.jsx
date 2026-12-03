@@ -48,7 +48,7 @@ const signed = (value) =>
 const signedPct = (value) =>
   `${value >= 0 ? '+' : '−'}${Math.abs(value).toFixed(1).replace('.', ',')}%`
 
-function StatusScreen({ title, detail, onRetry }) {
+function StatusScreen({ title, detail, onRetry, wakeUrl }) {
   return (
     <div className="flex min-h-screen items-center justify-center bg-[#18191C] p-6">
       <div className="w-full max-w-sm rounded-[24px] bg-white p-8 text-center">
@@ -66,6 +66,16 @@ function StatusScreen({ title, detail, onRetry }) {
             Coba lagi
           </button>
         )}
+        {wakeUrl && (
+          <a
+            href={wakeUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="mt-3 block text-[11px] font-semibold text-[#4C6EF5] underline"
+          >
+            Bangunkan server
+          </a>
+        )}
       </div>
     </div>
   )
@@ -80,6 +90,7 @@ function App() {
   const [cases, setCases] = useState([])
   const [insights, setInsights] = useState(null)
   const [status, setStatus] = useState('loading')
+  const [slow, setSlow] = useState(false)
   const [offline, setOffline] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const [savedComparables, setSavedComparables] = useState({})
@@ -101,36 +112,52 @@ function App() {
       signal,
     }).then((res) => (res.ok ? res.json() : Promise.reject(new Error(res.status))))
 
-  // Boot: load reference data and the first prediction together
+  // Boot: load reference data and the first prediction together.
+  // Free hosting sleeps when idle, so retry for ~80s instead of failing on the first 503.
   useEffect(() => {
     readyRef.current = false
     const controller = new AbortController()
+    let cancelled = false
+    let timer
     const get = (path) =>
       fetch(`${API}${path}`, { signal: controller.signal }).then((res) =>
         res.ok ? res.json() : Promise.reject(new Error(res.status)),
       )
 
-    Promise.all([
-      get('/api/presets'),
-      get('/api/cases'),
-      get('/api/insights'),
-      predict(JSON.stringify(specsRef.current), controller.signal),
-    ])
-      .then(([presetData, caseData, insightData, firstResult]) => {
-        setPresets(presetData)
-        setCases(caseData)
-        setInsights(insightData)
-        setResult(firstResult)
-        setOffline(false)
-        lastGoodSpecs.current = specsRef.current
-        readyRef.current = true
-        setStatus('ready')
-      })
-      .catch((error) => {
-        if (error.name !== 'AbortError') setStatus('error')
-      })
+    const attemptBoot = (tries) =>
+      Promise.all([
+        get('/api/presets'),
+        get('/api/cases'),
+        get('/api/insights'),
+        predict(JSON.stringify(specsRef.current), controller.signal),
+      ])
+        .then(([presetData, caseData, insightData, firstResult]) => {
+          if (cancelled) return
+          setSlow(false)
+          setPresets(presetData)
+          setCases(caseData)
+          setInsights(insightData)
+          setResult(firstResult)
+          setOffline(false)
+          lastGoodSpecs.current = specsRef.current
+          readyRef.current = true
+          setStatus('ready')
+        })
+        .catch((error) => {
+          if (cancelled || error.name === 'AbortError') return
+          if (tries < 16) {
+            setSlow(true)
+            timer = setTimeout(() => attemptBoot(tries + 1), 5000)
+          } else setStatus('error')
+        })
 
-    return () => controller.abort()
+    attemptBoot(0)
+
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+      controller.abort()
+    }
   }, [attempt])
 
   // Re-predict when the specs change
@@ -175,8 +202,13 @@ function App() {
   if (status === 'loading') {
     return (
       <StatusScreen
-        title="Menghubungkan ke model..."
-        detail="Memuat data dan menjalankan prediksi pertama."
+        title={slow ? 'Membangunkan server...' : 'Menghubungkan ke model...'}
+        detail={
+          slow
+            ? 'Server gratis tidur saat tidak dipakai dan butuh ±60 detik untuk bangun.'
+            : 'Memuat data dan menjalankan prediksi pertama.'
+        }
+        wakeUrl={slow && API ? `${API}/api/health` : undefined}
       />
     )
   }
@@ -185,11 +217,13 @@ function App() {
     return (
       <StatusScreen
         title="API tidak terhubung"
-        detail="Jalankan backend di 127.0.0.1:8000, lalu coba lagi."
+        detail="Server tidak merespons. Jika situs baru dibuka setelah lama, bangunkan servernya dulu lalu coba lagi."
         onRetry={() => {
+          setSlow(false)
           setStatus('loading')
           setAttempt((value) => value + 1)
         }}
+        wakeUrl={API ? `${API}/api/health` : undefined}
       />
     )
   }

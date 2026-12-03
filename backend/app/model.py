@@ -85,7 +85,7 @@ def nearest_distance(z: np.ndarray) -> float:
     return float(np.sqrt(((matrix - z) ** 2).sum(axis=1)).min())
 
 
-def comparables(z: np.ndarray, wilayah: str, k: int = 4) -> list:
+def comparables(z: np.ndarray, wilayah: str, k: int = 16) -> list:
     subset = train[train["WILAYAH"] == wilayah]
     matrix = subset[FEATURES].to_numpy()
     distance = np.sqrt(((matrix - z) ** 2).sum(axis=1))
@@ -209,24 +209,28 @@ PRESETS = [
 CASES = [
     {
         "label": "Rumah 1 - Tebet",
+        "wilayah": "Tebet",
         "lt": 137, "lb": 180, "kt": 5, "km": 4, "garasi": True,
         "actual": 4.60e9,
         "lesson": "Spesifikasi mendekati median. Model meleset sekitar 5 persen.",
     },
     {
         "label": "Rumah 2 - Jakarta Selatan",
+        "wilayah": "Jakarta Selatan",
         "lt": 384, "lb": 425, "kt": 5, "km": 4, "garasi": True,
         "actual": 13.00e9,
         "lesson": "Model hampir tepat. Ini segmen yang paling cocok untuk alat ini.",
     },
     {
         "label": "Rumah 3 - Jakarta Selatan",
+        "wilayah": "Jakarta Selatan",
         "lt": 1944, "lb": 1944, "kt": 5, "km": 4, "garasi": True,
         "actual": 24.30e9,
         "lesson": "Tanah sangat besar, harga tidak naik linear. Model overestimasi berat.",
     },
     {
         "label": "Rumah 4 - Tebet",
+        "wilayah": "Tebet",
         "lt": 25, "lb": 40, "kt": 2, "km": 2, "garasi": False,
         "actual": 0.43e9,
         "lesson": "Prediksi mentah negatif. Tanpa clipping, hasilnya tidak masuk akal.",
@@ -237,3 +241,58 @@ for case in CASES:
     case["predicted"] = predict_raw(
         case["lt"], case["lb"], case["kt"], case["km"], case["garasi"]
     )
+
+
+def _case_lesson(actual: float, predicted: float, wilayah: str, lt: int) -> str:
+    if predicted < 0:
+        return "Prediksi mentah negatif karena rumah sangat kecil; sistem membatasi hasil ke Rp 0."
+    error = abs(predicted - actual) / max(actual, 1.0)
+    if error <= 0.12:
+        return f"Prediksi sangat dekat (selisih {error * 100:.0f}%). Spesifikasi berada di zona padat data latih {wilayah}."
+    if error <= 0.25:
+        return f"Cukup mendekati (selisih {error * 100:.0f}%), masih wajar mengingat variasi kondisi bangunan dan lokasi mikro."
+    if predicted > actual:
+        if lt > 900:
+            return "Tanah sangat luas membuat model linear overestimasi karena harga per m² tidak naik lurus."
+        return f"Model overestimasi ({error * 100:.0f}%). Harga aktual lebih rendah kemungkinan karena lokasi mikro atau kondisi properti."
+    return f"Model underestimasi ({error * 100:.0f}%). Properti di {wilayah} ini kemungkinan punya nilai lokasi premium yang tidak tercatat di 5 fitur fisik."
+
+
+def sample_cases(wilayah: str | None = None, n: int = 4) -> list:
+    subset = test[test["WILAYAH"] == wilayah] if wilayah in REGIONS else test
+    if len(subset) == 0:
+        subset = test
+
+    # Stratified sample across price quartiles so every round feels varied
+    ordered = subset.sort_values("HARGA")
+    count = min(n, len(ordered))
+    edges = np.linspace(0, len(ordered), count + 1, dtype=int)
+    picked = [
+        ordered.iloc[edges[i]:edges[i + 1]].sample(n=1).iloc[0]
+        for i in range(count)
+        if edges[i + 1] > edges[i]
+    ]
+
+    items = []
+    for idx, row in enumerate(picked, start=1):
+        lt = max(20, int(round(row["LT"] * SD["LT"] + MEAN["LT"])))
+        lb = max(20, int(round(row["LB"] * SD["LB"] + MEAN["LB"])))
+        kt = max(1, int(round(row["KT"] * SD["KT"] + MEAN["KT"])))
+        km = max(1, int(round(row["KM"] * SD["KM"] + MEAN["KM"])))
+        garasi = bool(row["GRS_ADA"])
+        region = str(row["WILAYAH"])
+        actual = float(row["HARGA"])
+        predicted = predict_raw(lt, lb, kt, km, garasi)
+        items.append({
+            "label": f"Uji #{idx} - {region}",
+            "wilayah": region,
+            "lt": lt,
+            "lb": lb,
+            "kt": kt,
+            "km": km,
+            "garasi": garasi,
+            "actual": actual,
+            "predicted": predicted,
+            "lesson": _case_lesson(actual, predicted, region, lt),
+        })
+    return items

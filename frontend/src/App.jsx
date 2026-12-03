@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
+  ArrowRightIcon,
   BathIcon,
   BookmarkIcon,
   BrandMarkIcon,
@@ -13,6 +14,7 @@ import {
   LandIcon,
   ResetIcon,
   RoomIcon,
+  ShuffleIcon,
   SlidersIcon,
 } from './components/Icons'
 
@@ -235,7 +237,9 @@ function App() {
             <ResetIcon />
           </button>
           <div className="rail-meta">
-            <span className="tabular">1.874</span>
+            <span className="tabular">
+              {((insights.train_n ?? 1499) + (insights.test_n ?? 375)).toLocaleString('id-ID')}
+            </span>
             <small>iklan</small>
           </div>
         </div>
@@ -264,29 +268,31 @@ function App() {
           </h1>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div
-              className="inline-flex items-center rounded-full bg-[#F6F7F9] p-0.5"
-              role="group"
-              aria-label="Pilih wilayah pembanding"
-            >
-              {REGIONS.map((region) => {
-                const selected = specs.wilayah === region
-                return (
-                  <button
-                    key={region}
-                    type="button"
-                    onClick={() => update({ wilayah: region })}
-                    className={`rounded-full px-3 py-1 text-[11px] font-semibold transition-all ${
-                      selected
-                        ? 'bg-white text-[#141518] shadow-[0_1px_3px_rgba(20,21,24,0.08)]'
-                        : 'text-[#6E737D] hover:text-[#141518]'
-                    }`}
-                  >
-                    {region}
-                  </button>
-                )
-              })}
-            </div>
+            {tab === 'Taksir' && (
+              <div
+                className="inline-flex items-center rounded-full bg-[#F6F7F9] p-0.5"
+                role="group"
+                aria-label="Pilih wilayah pembanding"
+              >
+                {REGIONS.map((region) => {
+                  const selected = specs.wilayah === region
+                  return (
+                    <button
+                      key={region}
+                      type="button"
+                      onClick={() => update({ wilayah: region })}
+                      className={`rounded-full px-3 py-1 text-[11px] font-semibold transition-all ${
+                        selected
+                          ? 'bg-white text-[#141518] shadow-[0_1px_3px_rgba(20,21,24,0.08)]'
+                          : 'text-[#6E737D] hover:text-[#141518]'
+                      }`}
+                    >
+                      {region}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
 
             <div className="inline-flex items-center gap-1.5 rounded-full bg-[#F6F7F9] px-3 py-1.5 text-[11px] font-semibold text-[#141518]">
               <span
@@ -315,12 +321,32 @@ function App() {
                 }
               />
             )}
-            {tab === 'Tantang Model' && <TantangModelView cases={cases} />}
+            {tab === 'Tantang Model' && (
+              <TantangModelView
+                curatedCases={cases}
+                testCount={insights.test_n ?? 375}
+                onInspectCase={(item) => {
+                  const region =
+                    item.wilayah ??
+                    (item.label?.includes('Jakarta Selatan') ? 'Jakarta Selatan' : 'Tebet')
+                  update({
+                    lt: Math.max(20, Math.min(1500, Math.round(item.lt))),
+                    lb: Math.max(20, Math.min(1200, Math.round(item.lb))),
+                    kt: Math.max(1, Math.min(10, Math.round(item.kt))),
+                    km: Math.max(1, Math.min(10, Math.round(item.km))),
+                    garasi: Boolean(item.garasi),
+                    wilayah: region,
+                  })
+                  navigateTo('Taksir')
+                }}
+              />
+            )}
             {tab === 'Insight' && (
               <InsightView
                 insights={insights}
                 presets={presets}
                 onTryPreset={(preset) => {
+                  if (!preset) return
                   update({
                     lt: preset.lt,
                     lb: preset.lb,
@@ -350,7 +376,71 @@ function TaksirView({
   onToggleSave,
 }) {
   const [curveMode, setCurveMode] = useState('Wajar')
+  const [visibleRows, setVisibleRows] = useState(4)
+  const [darkIntrinsicHeight, setDarkIntrinsicHeight] = useState(440)
   const paramsRef = useRef(null)
+  const tableBodyRef = useRef(null)
+  const paramsBoxRef = useRef(null)
+  const rightColRef = useRef(null)
+
+  // Dynamically size comparable house count to fill remaining space across screen sizes
+  useEffect(() => {
+    const computeVisibleRows = () => {
+      const width = window.innerWidth
+      if (width < 640) {
+        setVisibleRows(4)
+        return
+      }
+      if (width < 1024) {
+        setVisibleRows(6)
+        return
+      }
+      const el = tableBodyRef.current
+      if (!el) return
+      const rect = el.getBoundingClientRect()
+      const firstRowHeight = el.querySelector('tr')?.getBoundingClientRect().height
+      const rowHeight = firstRowHeight && firstRowHeight > 30 ? firstRowHeight : 51
+      const bottomPadding = 20
+      const topInDoc = rect.top + window.scrollY
+
+      // Match whichever is taller: viewport height or the intrinsic height of the right analysis card
+      let rightMinBottom = 0
+      const rightEl = rightColRef.current
+      if (rightEl && darkIntrinsicHeight > 0) {
+        const rightRect = rightEl.getBoundingClientRect()
+        rightMinBottom = rightRect.top + window.scrollY + darkIntrinsicHeight
+      }
+
+      const targetBottom = Math.max(window.innerHeight - bottomPadding, rightMinBottom)
+      const available = targetBottom - topInDoc
+      const fitted = Math.floor((available + 6) / rowHeight)
+      setVisibleRows(Math.max(3, Math.min(16, fitted)))
+    }
+
+    const raf = requestAnimationFrame(computeVisibleRows)
+    // Re-measure after page entrance animations settle (340ms + 45ms delay)
+    const settleTimer = window.setTimeout(computeVisibleRows, 430)
+    window.addEventListener('resize', computeVisibleRows)
+    document.fonts?.ready?.then(computeVisibleRows)
+
+    let observer
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(computeVisibleRows)
+      if (paramsBoxRef.current) observer.observe(paramsBoxRef.current)
+    }
+
+    return () => {
+      cancelAnimationFrame(raf)
+      clearTimeout(settleTimer)
+      window.removeEventListener('resize', computeVisibleRows)
+      observer?.disconnect()
+    }
+  }, [darkIntrinsicHeight, result.comparables.length, specs.wilayah])
+
+  const visibleComparables = useMemo(
+    () => result.comparables.slice(0, visibleRows),
+    [result.comparables, visibleRows],
+  )
 
   const regionStats = useMemo(
     () => insights?.regions?.find((item) => item.name === specs.wilayah) ?? result.region,
@@ -506,7 +596,7 @@ function TaksirView({
       <div className="grid flex-1 grid-cols-1 gap-5 lg:grid-cols-12">
         <div className="flex flex-col gap-4 lg:col-span-7" ref={paramsRef}>
           {/* Preset header + Compact 2x2 parameter strip */}
-          <div>
+          <div ref={paramsBoxRef}>
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-[15px] font-bold tracking-[-0.01em] text-[#141518]">
                 Parameter Properti
@@ -618,7 +708,7 @@ function TaksirView({
                 Rumah Pembanding Terdekat
               </h2>
               <span className="rounded-full border border-[#ECEEF2] bg-white px-3 py-1 text-[11px] font-medium text-[#6E737D]">
-                {specs.wilayah} · {result.comparables.length} terdekat
+                {specs.wilayah} · {visibleComparables.length} terdekat
               </span>
             </div>
 
@@ -633,8 +723,8 @@ function TaksirView({
                     <th className="pr-1 pb-2 text-right font-medium">Tandai</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#ECEEF2]">
-                  {result.comparables.map((row, index) => {
+                <tbody ref={tableBodyRef} className="divide-y divide-[#ECEEF2]">
+                  {visibleComparables.map((row, index) => {
                     const rowKey = `${specs.wilayah}-${index}-${Math.round(row.lt)}-${Math.round(row.lb)}`
                     const saved = Boolean(savedComparables[rowKey])
                     const diffPct =
@@ -654,11 +744,11 @@ function TaksirView({
                               <HomeBadgeIcon className="h-4 w-4" />
                             </div>
                             <div>
-                              <p className="tabular text-[13px] font-semibold leading-tight text-[#141518]">
-                                {Math.round(row.lt)}/{Math.round(row.lb)} m² · {Math.round(row.kt)} KT
+                              <p className="tabular text-[13px] font-semibold leading-tight tracking-[-0.01em] text-[#141518]">
+                                {Math.round(row.lt)}/{Math.round(row.lb)} m² · {Math.round(row.kt)} KT · {Math.round(row.km)} KM
                               </p>
                               <p className="mt-0.5 text-[11px] text-[#9CA3AF]">
-                                {Math.round(row.km)} KM · {row.garasi ? 'Garasi' : 'Tanpa garasi'}
+                                {row.garasi ? 'Ada garasi' : 'Tanpa garasi'}
                               </p>
                             </div>
                           </div>
@@ -684,7 +774,7 @@ function TaksirView({
                             onClick={() => onToggleSave(rowKey)}
                             className={`inline-flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
                               saved
-                                ? 'text-[#5B93FF]'
+                                ? 'star-pop text-[#5B93FF]'
                                 : 'text-[#9CA3AF] hover:bg-white hover:text-[#141518]'
                             }`}
                             aria-label="Tandai rumah pembanding"
@@ -702,13 +792,14 @@ function TaksirView({
         </div>
 
         {/* Dark Obsidian Feature Callout Card (Right 5 cols) */}
-        <div className="flex flex-col lg:col-span-5">
+        <div className="flex flex-col lg:col-span-5" ref={rightColRef}>
           <DarkAnalysisCard
             result={result}
             wilayah={specs.wilayah}
             regionStats={regionStats}
             otherRegion={otherRegion}
             onCompareRegion={() => update({ wilayah: otherRegion })}
+            onIntrinsicHeight={setDarkIntrinsicHeight}
           />
         </div>
       </div>
@@ -1071,7 +1162,18 @@ function RangeControl({ label, value, min, max, step = 5, unit, onChange }) {
   )
 }
 
-function DarkAnalysisCard({ result, wilayah, regionStats, otherRegion, onCompareRegion }) {
+function DarkAnalysisCard({
+  result,
+  wilayah,
+  regionStats,
+  otherRegion,
+  onCompareRegion,
+  onIntrinsicHeight,
+}) {
+  const titleRef = useRef(null)
+  const summaryRef = useRef(null)
+  const waterfallRef = useRef(null)
+  const ctaRef = useRef(null)
   const maxAbs = Math.max(...result.waterfall.map((row) => Math.abs(row.value)), 1)
 
   let summaryText
@@ -1084,12 +1186,43 @@ function DarkAnalysisCard({ result, wilayah, regionStats, otherRegion, onCompare
   } else if (wilayah === 'Tebet') {
     summaryText = `Akurasi wilayah Tebet relatif stabil (R² ${(regionStats?.r2 ?? 0.844)
       .toFixed(3)
-      .replace('.', ',')}, MAE ${rupiah(regionStats?.mae ?? 1.84e9)}) untuk properti tipikal.`
+      .replace('.', ',')}, MAE ${rupiah(regionStats?.mae ?? 1.73e9)}) untuk properti tipikal.`
   } else {
     summaryText = `Pasar Jakarta Selatan lebih heterogen (R² ${(regionStats?.r2 ?? 0.491)
       .toFixed(3)
-      .replace('.', ',')}, MAE ${rupiah(regionStats?.mae ?? 5.73e9)}) karena variasi mikro-lokasi.`
+      .replace('.', ',')}, MAE ${rupiah(regionStats?.mae ?? 6.83e9)}) karena variasi mikro-lokasi.`
   }
+
+  // Report intrinsic (unstretched) card height so left comparables table fills at least this height
+  useEffect(() => {
+    if (!onIntrinsicHeight) return
+    const measure = () => {
+      const wf = waterfallRef.current
+      if (!wf) return
+      const children = Array.from(wf.children)
+      const wfRowsH = children.reduce((sum, child) => sum + child.getBoundingClientRect().height, 0)
+      const wfGaps = Math.max(0, children.length - 1) * 6
+      const wfPadding = 28 // p-3.5
+      const cardPadding = 40 // p-5
+      const topGap = 8 + 14 + 16 // mt-2 + mt-3.5 + mt-4
+      const total =
+        cardPadding +
+        (titleRef.current?.getBoundingClientRect().height ?? 28) +
+        (summaryRef.current?.getBoundingClientRect().height ?? 38) +
+        wfPadding +
+        wfRowsH +
+        wfGaps +
+        (ctaRef.current?.getBoundingClientRect().height ?? 36) +
+        topGap
+      onIntrinsicHeight(Math.ceil(total))
+    }
+    const raf = requestAnimationFrame(measure)
+    window.addEventListener('resize', measure)
+    return () => {
+      cancelAnimationFrame(raf)
+      window.removeEventListener('resize', measure)
+    }
+  }, [onIntrinsicHeight, summaryText, result.waterfall.length])
 
   return (
     <section className="relative flex flex-1 flex-col justify-between overflow-hidden rounded-[22px] bg-[#18191C] p-5 text-white">
@@ -1123,17 +1256,22 @@ function DarkAnalysisCard({ result, wilayah, regionStats, otherRegion, onCompare
       </svg>
 
       <div className="relative z-10 flex flex-1 flex-col">
-        <h3 className="text-[19px] font-bold leading-snug tracking-[-0.02em] text-white">
+        <h3 ref={titleRef} className="text-[19px] font-bold leading-snug tracking-[-0.02em] text-white">
           Analisis{' '}
           <span className="mx-0.5 inline-block -rotate-2 rounded-lg border border-white/30 bg-white/10 px-2.5 py-0.5 text-[14px] font-bold text-white">
             MLR
           </span>{' '}
           &amp; Kontribusi
         </h3>
-        <p className="mt-2 min-h-[38px] text-[12px] leading-[1.55] text-white/65">{summaryText}</p>
+        <p ref={summaryRef} className="mt-2 min-h-[38px] text-[12px] leading-[1.55] text-white/65">
+          {summaryText}
+        </p>
 
         {/* Clean Waterfall Breakdown */}
-        <div className="mt-3.5 flex flex-1 flex-col justify-between gap-1.5 rounded-[16px] bg-white/[0.05] p-3.5">
+        <div
+          ref={waterfallRef}
+          className="mt-3.5 flex flex-1 flex-col justify-between gap-1.5 rounded-[16px] bg-white/[0.05] p-3.5"
+        >
           <div className="flex items-center justify-between text-[11px] font-medium text-white/45">
             <span>Komponen Waterfall</span>
             <span>Dampak (Rp)</span>
@@ -1164,7 +1302,7 @@ function DarkAnalysisCard({ result, wilayah, regionStats, otherRegion, onCompare
                 </span>
                 <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
                   <div
-                    className={`h-full rounded-full transition-all duration-150 ${barColor}`}
+                    className={`bar-smooth h-full rounded-full ${barColor}`}
                     style={{ width: `${widthPct}%` }}
                   />
                 </div>
@@ -1179,7 +1317,7 @@ function DarkAnalysisCard({ result, wilayah, regionStats, otherRegion, onCompare
         </div>
       </div>
 
-      <div className="relative z-10 mt-4 flex items-center">
+      <div ref={ctaRef} className="relative z-10 mt-4 flex items-center">
         <button
           type="button"
           onClick={onCompareRegion}
@@ -1192,198 +1330,643 @@ function DarkAnalysisCard({ result, wilayah, regionStats, otherRegion, onCompare
   )
 }
 
-function TantangModelView({ cases }) {
+function parseBillionInput(raw) {
+  if (typeof raw !== 'string') return null
+  const cleaned = raw.trim().replace(',', '.')
+  if (!cleaned) return null
+  const num = Number(cleaned)
+  if (!Number.isFinite(num) || num < 0) return null
+  return num * 1e9
+}
+
+function TantangModelView({ curatedCases, testCount, onInspectCase }) {
+  const [mode, setMode] = useState('curated')
+  const [regionFilter, setRegionFilter] = useState('Semua')
+  const [randomCases, setRandomCases] = useState([])
+  const [loadingRandom, setLoadingRandom] = useState(false)
+  const [randomError, setRandomError] = useState(false)
+  const [roundId, setRoundId] = useState(0)
   const [revealed, setRevealed] = useState({})
-  const openedCount = Object.values(revealed).filter(Boolean).length
+  const [guesses, setGuesses] = useState({})
+  const randomAbortRef = useRef(null)
+
   const pastelBgs = ['bg-[#EBF3FE]', 'bg-[#EDE8F8]', 'bg-[#E5F5EC]', 'bg-[#FAF2DE]']
+  const regionOptions = ['Semua', 'Tebet', 'Jakarta Selatan']
+
+  useEffect(() => {
+    return () => randomAbortRef.current?.abort()
+  }, [])
+
+  const fetchRandomRound = (targetRegion = regionFilter) => {
+    randomAbortRef.current?.abort()
+    const controller = new AbortController()
+    randomAbortRef.current = controller
+
+    setLoadingRandom(true)
+    setRandomError(false)
+    setRevealed({})
+    setGuesses({})
+    const query = new URLSearchParams({ mode: 'random', n: '4' })
+    if (targetRegion !== 'Semua') query.set('wilayah', targetRegion)
+
+    fetch(`${API}/api/cases?${query.toString()}`, { signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(res.status))))
+      .then((data) => {
+        setRandomCases(data)
+        setRoundId((n) => n + 1)
+        setLoadingRandom(false)
+      })
+      .catch((error) => {
+        if (error.name === 'AbortError') return
+        setRandomError(true)
+        setLoadingRandom(false)
+      })
+  }
+
+  const handleModeChange = (nextMode) => {
+    if (nextMode === mode) return
+    setMode(nextMode)
+    setRevealed({})
+    setGuesses({})
+    if (nextMode === 'random') {
+      fetchRandomRound(regionFilter)
+    } else {
+      randomAbortRef.current?.abort()
+      setRandomError(false)
+      setLoadingRandom(false)
+      setRoundId((n) => n + 1)
+    }
+  }
+
+  const handleRegionChange = (nextRegion) => {
+    if (nextRegion === regionFilter) return
+    setRegionFilter(nextRegion)
+    setRevealed({})
+    setGuesses({})
+    if (mode === 'random') {
+      fetchRandomRound(nextRegion)
+    } else {
+      setRoundId((n) => n + 1)
+    }
+  }
+
+  const activeCases = useMemo(() => {
+    if (mode === 'random') return randomCases
+    if (regionFilter === 'Semua') return curatedCases
+    return curatedCases.filter((item) => {
+      const region =
+        item.wilayah ?? (item.label?.includes('Jakarta Selatan') ? 'Jakarta Selatan' : 'Tebet')
+      return region === regionFilter
+    })
+  }, [curatedCases, mode, randomCases, regionFilter])
+
+  const openedCount = activeCases.filter((_, idx) => Boolean(revealed[idx])).length
+
+  // Live round scoreboard comparing user guesses vs MLR predictions on revealed cards
+  const roundStats = useMemo(() => {
+    let userWins = 0
+    let modelWins = 0
+    let ties = 0
+    let userErrSum = 0
+    let modelErrSum = 0
+    let guessedCount = 0
+
+    activeCases.forEach((item, idx) => {
+      if (!revealed[idx]) return
+      const guessRp = parseBillionInput(guesses[idx] ?? '')
+      const predClipped = Math.max(0, item.predicted)
+      const modelErr = Math.abs(predClipped - item.actual) / Math.max(item.actual, 1)
+      if (guessRp !== null) {
+        const userErr = Math.abs(guessRp - item.actual) / Math.max(item.actual, 1)
+        guessedCount += 1
+        userErrSum += userErr
+        modelErrSum += modelErr
+        if (Math.abs(userErr - modelErr) < 0.005) ties += 1
+        else if (userErr < modelErr) userWins += 1
+        else modelWins += 1
+      }
+    })
+
+    return {
+      userWins,
+      modelWins,
+      ties,
+      guessedCount,
+      avgUserErr: guessedCount > 0 ? (userErrSum / guessedCount) * 100 : null,
+      avgModelErr: guessedCount > 0 ? (modelErrSum / guessedCount) * 100 : null,
+    }
+  }, [activeCases, guesses, revealed])
+
+  const nudgeGuess = (index, delta) => {
+    setGuesses((prev) => {
+      const current = parseBillionInput(prev[index] ?? '')
+      const base = current !== null ? current / 1e9 : 5
+      const next = Math.max(0.5, Math.round((base + delta) * 10) / 10)
+      return { ...prev, [index]: next.toFixed(1).replace('.', ',') }
+    })
+  }
+
+  const revealAll = () => {
+    const next = {}
+    activeCases.forEach((_, idx) => {
+      next[idx] = true
+    })
+    setRevealed(next)
+  }
+
+  const resetRound = () => {
+    setRevealed({})
+    setGuesses({})
+  }
 
   const renderCaseCard = (item, index) => {
     const open = Boolean(revealed[index])
     const predictedClipped = Math.max(0, item.predicted)
-    const errorPct = (Math.abs(item.predicted - item.actual) / item.actual) * 100
-    const isAccurate = item.predicted > 0 && errorPct <= 15
+    const modelErrPct = (Math.abs(predictedClipped - item.actual) / Math.max(item.actual, 1)) * 100
+    const isAccurate = item.predicted > 0 && modelErrPct <= 15
+    const guessRp = parseBillionInput(guesses[index] ?? '')
+    const userErrPct =
+      guessRp !== null ? (Math.abs(guessRp - item.actual) / Math.max(item.actual, 1)) * 100 : null
+
+    let winner = null
+    if (open && userErrPct !== null) {
+      if (Math.abs(userErrPct - modelErrPct) < 0.5) winner = 'tie'
+      else winner = userErrPct < modelErrPct ? 'user' : 'model'
+    }
+
+    const maxBarValue = Math.max(item.actual, predictedClipped, guessRp ?? 0, 1e9)
 
     return (
       <article
-        key={item.label}
-        className={`${pastelBgs[index % pastelBgs.length]} rounded-[22px] p-6`}
+        key={`${mode}-${regionFilter}-${item.label}-${index}`}
+        className={`${pastelBgs[index % pastelBgs.length]} rounded-[22px] p-5 transition-shadow duration-200 hover:shadow-[0_8px_22px_rgba(20,21,24,0.06)]`}
       >
-        <div>
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <span className="inline-flex rounded-full bg-white/80 px-3 py-1 text-[11px] font-semibold text-[#141518]">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex rounded-full bg-white/85 px-3 py-1 text-[11px] font-semibold text-[#141518]">
                 {item.label}
               </span>
-              <h3 className="tabular mt-3 text-[20px] font-bold tracking-[-0.015em] text-[#141518]">
-                {item.lt} m² LT · {item.lb} m² LB
-              </h3>
-              <p className="mt-1 text-xs font-medium text-[#6E737D]">
-                {item.kt} Kamar Tidur · {item.km} Kamar Mandi ·{' '}
-                {item.garasi ? 'Dengan Garasi' : 'Tanpa Garasi'}
-              </p>
+              {winner === 'user' && (
+                <span className="value-pop inline-flex rounded-full bg-[#E5F5EC] px-2.5 py-1 text-[10.5px] font-bold text-[#177A50]">
+                  Tebakanmu lebih dekat
+                </span>
+              )}
+              {winner === 'model' && (
+                <span className="value-pop inline-flex rounded-full bg-[#18191C] px-2.5 py-1 text-[10.5px] font-bold text-white">
+                  Model MLR unggul
+                </span>
+              )}
+              {winner === 'tie' && (
+                <span className="value-pop inline-flex rounded-full bg-white/85 px-2.5 py-1 text-[10.5px] font-bold text-[#141518]">
+                  Seri
+                </span>
+              )}
             </div>
 
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[13px] bg-white text-[#141518] shadow-[0_2px_8px_rgba(20,21,24,0.05)]">
-              <HomeBadgeIcon className="h-4 w-4" />
-            </div>
+            <h3 className="tabular mt-3 text-[19px] font-bold tracking-[-0.015em] text-[#141518]">
+              {item.lt}/{item.lb} m² · {item.kt} KT · {item.km} KM
+            </h3>
+            <p className="mt-0.5 text-xs font-medium text-[#6E737D]">
+              Luas tanah {item.lt} m² · Bangunan {item.lb} m² ·{' '}
+              {item.garasi ? 'Ada garasi' : 'Tanpa garasi'}
+            </p>
           </div>
 
-          {open && (
-            <div className="reveal-enter mt-5 space-y-3">
-              <div className="grid grid-cols-2 gap-3">
-                <div className="rounded-2xl bg-white/85 p-3.5">
-                  <p className="text-[11px] font-medium text-[#6E737D]">Harga Aktual</p>
-                  <p className="tabular mt-1 text-[19px] font-bold text-[#141518]">
-                    {rupiah(item.actual)}
-                  </p>
-                </div>
-                <div className="rounded-2xl bg-white/85 p-3.5">
-                  <p className="text-[11px] font-medium text-[#6E737D]">Prediksi MLR</p>
-                  <p className="tabular mt-1 text-[19px] font-bold text-[#141518]">
-                    {rupiah(predictedClipped)}
-                  </p>
-                </div>
-              </div>
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[13px] bg-white text-[#141518] shadow-[0_2px_8px_rgba(20,21,24,0.05)]">
+            <HomeBadgeIcon className="h-4 w-4" />
+          </div>
+        </div>
 
-              <div className="flex items-center justify-between rounded-2xl bg-white/70 px-3.5 py-2.5 text-xs">
-                <span className="font-medium text-[#6E737D]">Evaluasi Selisih</span>
-                <span
-                  className={`tabular font-bold ${
+        {/* Smoothly collapsible closed guess panel */}
+        <div className={`collapse-grid ${!open ? 'is-open mt-4' : 'mt-0'}`} aria-hidden={open}>
+          <div className="collapse-inner space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-white/75 px-3.5 py-2.5">
+              <span className="text-[11.5px] font-medium text-[#6E737D]">
+                Tebakan kamu <span className="text-[#9CA3AF]">(opsional)</span>
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  tabIndex={open ? -1 : 0}
+                  onClick={() => nudgeGuess(index, -0.5)}
+                  className="flex h-7 w-7 items-center justify-center rounded-full bg-[#F6F7F9] text-xs font-bold text-[#141518] transition-colors hover:bg-[#ECEEF2]"
+                  aria-label="Kurangi tebakan 0,5 miliar"
+                >
+                  −
+                </button>
+                <div className="flex items-center rounded-full border border-[#ECEEF2] bg-white px-2.5 py-1">
+                  <span className="text-[11px] font-semibold text-[#6E737D]">Rp</span>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="mis. 5,0"
+                    tabIndex={open ? -1 : 0}
+                    value={guesses[index] ?? ''}
+                    onChange={(event) =>
+                      setGuesses((prev) => ({ ...prev, [index]: event.target.value }))
+                    }
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') {
+                        setRevealed((prev) => ({ ...prev, [index]: true }))
+                      }
+                    }}
+                    className="tabular w-14 bg-transparent px-1 text-center text-xs font-bold text-[#141518] outline-none placeholder:font-normal placeholder:text-[#9CA3AF]"
+                    aria-label={`Tebakan harga untuk ${item.label} dalam miliar rupiah`}
+                  />
+                  <span className="text-[11px] font-semibold text-[#6E737D]">M</span>
+                </div>
+                <button
+                  type="button"
+                  tabIndex={open ? -1 : 0}
+                  onClick={() => nudgeGuess(index, 0.5)}
+                  className="flex h-7 w-7 items-center justify-center rounded-full bg-[#F6F7F9] text-xs font-bold text-[#141518] transition-colors hover:bg-[#ECEEF2]"
+                  aria-label="Tambah tebakan 0,5 miliar"
+                >
+                  +
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              tabIndex={open ? -1 : 0}
+              onClick={() => setRevealed((prev) => ({ ...prev, [index]: true }))}
+              className="w-full rounded-full bg-[#18191C] px-5 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#2A2C31]"
+            >
+              {guessRp !== null ? 'Kunci Tebakan & Buka Hasil' : 'Buka Harga Aktual & Prediksi'}
+            </button>
+          </div>
+        </div>
+
+        {/* Smoothly expanding revealed result panel */}
+        <div className={`collapse-grid ${open ? 'is-open mt-4' : 'mt-0'}`} aria-hidden={!open}>
+          <div className="collapse-inner space-y-3">
+            <div className={`grid gap-2.5 ${guessRp !== null ? 'grid-cols-3' : 'grid-cols-2'}`}>
+              <div className="rounded-2xl bg-white/90 p-3">
+                <p className="text-[10.5px] font-medium text-[#6E737D]">Harga Aktual</p>
+                <p className="tabular mt-1 text-[16px] font-bold text-[#141518]">
+                  {rupiah(item.actual)}
+                </p>
+              </div>
+              <div className="rounded-2xl bg-white/90 p-3">
+                <p className="text-[10.5px] font-medium text-[#6E737D]">Prediksi MLR</p>
+                <p className="tabular mt-1 text-[16px] font-bold text-[#141518]">
+                  {rupiah(predictedClipped)}
+                </p>
+                <p
+                  className={`tabular mt-0.5 text-[10.5px] font-semibold ${
                     isAccurate ? 'text-[#22A06B]' : 'text-[#D94E4E]'
                   }`}
                 >
-                  {item.predicted < 0
-                    ? `Mentah −Rp ${bil(toB(Math.abs(item.predicted)))} M (dibatasi Rp 0)`
-                    : `Selisih ${errorPct.toFixed(0)}%`}
-                </span>
+                  {item.predicted < 0 ? 'Mentah negatif' : `Selisih ${modelErrPct.toFixed(0)}%`}
+                </p>
               </div>
-
-              <p className="text-xs leading-relaxed text-[#141518]/80">{item.lesson}</p>
+              {guessRp !== null && (
+                <div className="rounded-2xl bg-white/90 p-3">
+                  <p className="text-[10.5px] font-medium text-[#6E737D]">Tebakan Kamu</p>
+                  <p className="tabular mt-1 text-[16px] font-bold text-[#141518]">
+                    {rupiah(guessRp)}
+                  </p>
+                  <p
+                    className={`tabular mt-0.5 text-[10.5px] font-semibold ${
+                      userErrPct <= 15 ? 'text-[#22A06B]' : 'text-[#D94E4E]'
+                    }`}
+                  >
+                    Selisih {userErrPct.toFixed(0)}%
+                  </p>
+                </div>
+              )}
             </div>
-          )}
-        </div>
 
-        <div className="mt-5">
-          {open ? (
-            <button
-              type="button"
-              onClick={() => setRevealed((prev) => ({ ...prev, [index]: false }))}
-              className="rounded-full bg-white px-4 py-2 text-xs font-semibold text-[#141518] transition-colors hover:bg-white/80"
-            >
-              Tutup Kartu
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setRevealed((prev) => ({ ...prev, [index]: true }))}
-              className="rounded-full bg-[#18191C] px-5 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#2A2C31]"
-            >
-              Buka Harga Aktual &amp; Prediksi
-            </button>
-          )}
+            {/* Compact visual comparison bars */}
+            <div className="space-y-1.5 rounded-2xl bg-white/75 px-3.5 py-2.5">
+              <div className="grid grid-cols-[64px_1fr] items-center gap-2 text-[10.5px]">
+                <span className="font-medium text-[#6E737D]">Aktual</span>
+                <div className="h-1.5 overflow-hidden rounded-full bg-black/5">
+                  <div
+                    className="bar-smooth h-full rounded-full bg-[#18191C]"
+                    style={{ width: open ? `${Math.max(4, (item.actual / maxBarValue) * 100)}%` : '0%' }}
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-[64px_1fr] items-center gap-2 text-[10.5px]">
+                <span className="font-medium text-[#6E737D]">MLR</span>
+                <div className="h-1.5 overflow-hidden rounded-full bg-black/5">
+                  <div
+                    className={`bar-smooth h-full rounded-full ${isAccurate ? 'bg-[#22A06B]' : 'bg-[#5B93FF]'}`}
+                    style={{ width: open ? `${Math.max(3, (predictedClipped / maxBarValue) * 100)}%` : '0%' }}
+                  />
+                </div>
+              </div>
+              {guessRp !== null && (
+                <div className="grid grid-cols-[64px_1fr] items-center gap-2 text-[10.5px]">
+                  <span className="font-medium text-[#6E737D]">Kamu</span>
+                  <div className="h-1.5 overflow-hidden rounded-full bg-black/5">
+                    <div
+                      className="bar-smooth h-full rounded-full bg-[#22A06B]"
+                      style={{ width: open ? `${Math.max(3, (guessRp / maxBarValue) * 100)}%` : '0%' }}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <p className="text-xs leading-relaxed text-[#141518]/80">{item.lesson}</p>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <button
+                type="button"
+                tabIndex={open ? 0 : -1}
+                onClick={() => onInspectCase(item)}
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#18191C] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#2A2C31]"
+              >
+                <span>Analisis di Kalkulator</span>
+                <ArrowRightIcon className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                tabIndex={open ? 0 : -1}
+                onClick={() => setRevealed((prev) => ({ ...prev, [index]: false }))}
+                className="rounded-full bg-white px-4 py-2 text-xs font-semibold text-[#141518] transition-colors hover:bg-white/80"
+              >
+                Tutup Kartu
+              </button>
+            </div>
+          </div>
         </div>
       </article>
     )
   }
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-[20px] bg-[#F6F7F9] px-5 py-4">
-        <div>
-          <h2 className="text-[15px] font-bold text-[#141518]">
-            Uji Insting vs Multiple Linear Regression
-          </h2>
-          <p className="mt-0.5 text-xs text-[#6E737D]">
-            Empat properti nyata dari 375 data uji. Tebak harganya terlebih dahulu sebelum membuka hasil model.
+    <div className="flex flex-1 flex-col justify-between gap-5">
+      <div className="space-y-4">
+        {/* Top Control & Mode Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-[20px] bg-[#F6F7F9] px-5 py-3.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="inline-flex rounded-full bg-white p-0.5 shadow-[0_1px_2px_rgba(20,21,24,0.05)]">
+              <button
+                type="button"
+                onClick={() => handleModeChange('curated')}
+                className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all ${
+                  mode === 'curated'
+                    ? 'bg-[#18191C] text-white'
+                    : 'text-[#6E737D] hover:text-[#141518]'
+                }`}
+              >
+                4 Kasus Pilihan
+              </button>
+              <button
+                type="button"
+                onClick={() => handleModeChange('random')}
+                className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all ${
+                  mode === 'random'
+                    ? 'bg-[#18191C] text-white'
+                    : 'text-[#6E737D] hover:text-[#141518]'
+                }`}
+              >
+                Acak dari {testCount} Data Uji
+              </button>
+            </div>
+
+            <div className="inline-flex rounded-full bg-white/80 p-0.5">
+              {regionOptions.map((region) => (
+                <button
+                  key={region}
+                  type="button"
+                  onClick={() => handleRegionChange(region)}
+                  className={`rounded-full px-3 py-1 text-[11px] font-semibold transition-all ${
+                    regionFilter === region
+                      ? 'bg-white text-[#141518] shadow-[0_1px_3px_rgba(20,21,24,0.08)]'
+                      : 'text-[#6E737D] hover:text-[#141518]'
+                  }`}
+                >
+                  {region}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {mode === 'random' && (
+              <button
+                type="button"
+                onClick={() => fetchRandomRound(regionFilter)}
+                disabled={loadingRandom}
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#18191C] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#2A2C31] disabled:opacity-60"
+              >
+                <ShuffleIcon className="h-3.5 w-3.5" />
+                <span>{loadingRandom ? 'Mengacak…' : 'Acak Ulang'}</span>
+              </button>
+            )}
+            <span className="tabular rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-[#141518]">
+              {openedCount}/{activeCases.length} Terbuka
+            </span>
+            {openedCount < activeCases.length ? (
+              <button
+                type="button"
+                onClick={revealAll}
+                className="rounded-full border border-[#ECEEF2] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#141518] transition-colors hover:border-[#18191C]"
+              >
+                Buka Semua
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={resetRound}
+                className="rounded-full border border-[#ECEEF2] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#141518] transition-colors hover:border-[#18191C]"
+              >
+                Reset Ronde
+              </button>
+            )}
+          </div>
+        </div>
+
+        {mode === 'random' && randomError && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#FCEEE9] px-4 py-3 text-xs text-[#141518]">
+            <span className="font-medium">Gagal mengambil sampel acak dari API. Pastikan backend aktif.</span>
+            <button
+              type="button"
+              onClick={() => fetchRandomRound(regionFilter)}
+              className="rounded-full bg-white px-3 py-1.5 font-semibold shadow-[0_1px_3px_rgba(20,21,24,0.08)]"
+            >
+              Coba lagi
+            </button>
+          </div>
+        )}
+
+        {/* Sequential order on mobile */}
+        <div key={`m-${roundId}`} className="reveal-enter flex flex-col gap-4 md:hidden">
+          {activeCases.map((item, index) => renderCaseCard(item, index))}
+        </div>
+
+        {/* Two independent columns on desktop so expanding one card never shifts adjacent cards */}
+        <div key={`d-${roundId}`} className="reveal-enter hidden items-start gap-4 md:grid md:grid-cols-2">
+          <div className="flex flex-col gap-4">
+            {activeCases.map((item, index) => (index % 2 === 0 ? renderCaseCard(item, index) : null))}
+          </div>
+          <div className="flex flex-col gap-4">
+            {activeCases.map((item, index) => (index % 2 === 1 ? renderCaseCard(item, index) : null))}
+          </div>
+        </div>
+      </div>
+
+      {/* Dark Obsidian Session Summary Strip */}
+      <section className="flex flex-wrap items-center justify-between gap-4 rounded-[20px] bg-[#18191C] px-6 py-4 text-white transition-all duration-300">
+        <div
+          key={`${openedCount}-${roundStats.guessedCount}-${roundStats.userWins}-${roundStats.modelWins}`}
+          className="value-pop"
+        >
+          <p className="text-[13px] font-bold">
+            {roundStats.guessedCount > 0
+              ? `Skor Ronde: Kamu ${roundStats.userWins} – ${roundStats.modelWins} Model MLR${
+                  roundStats.ties > 0 ? ` (${roundStats.ties} seri)` : ''
+                }`
+              : 'Mode Tantang Model · Data Uji Nyata'}
+          </p>
+          <p className="mt-0.5 text-xs text-white/60">
+            {roundStats.guessedCount > 0
+              ? `Rata-rata error dari ${roundStats.guessedCount} tebakanmu: ${roundStats.avgUserErr.toFixed(0)}% vs Model MLR ${roundStats.avgModelErr.toFixed(0)}%.`
+              : `Masukkan tebakan harga pada kartu (opsional) lalu buka hasil untuk membandingkan instingmu melawan prediksi model dari ${testCount} data uji.`}
           </p>
         </div>
-        <div className="flex items-center gap-2.5">
-          <span className="tabular rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-[#141518]">
-            {openedCount}/{cases.length} Terbuka
-          </span>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {openedCount > 0 && (
+            <button
+              type="button"
+              onClick={resetRound}
+              className="value-pop rounded-full border border-white/20 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-white/10"
+            >
+              Ulangi Ronde
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => setRevealed({})}
-            className="rounded-full border border-[#ECEEF2] bg-white px-4 py-1.5 text-xs font-semibold text-[#141518] transition-colors hover:border-[#18191C]"
+            onClick={() => {
+              setMode('random')
+              fetchRandomRound(regionFilter)
+            }}
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#BFD8FF] px-4 py-2 text-xs font-bold text-[#141518] transition-colors hover:bg-[#D6E6FF]"
           >
-            Sembunyikan Semua
+            <ShuffleIcon className="h-3.5 w-3.5" />
+            <span>Coba 4 Rumah Acak</span>
           </button>
         </div>
-      </div>
-
-      {/* Sequential order on mobile */}
-      <div className="flex flex-col gap-4 md:hidden">
-        {cases.map((item, index) => renderCaseCard(item, index))}
-      </div>
-
-      {/* Two independent columns on desktop so expanding one card never shifts adjacent cards */}
-      <div className="hidden items-start gap-4 md:grid md:grid-cols-2">
-        <div className="flex flex-col gap-4">
-          {cases.map((item, index) => (index % 2 === 0 ? renderCaseCard(item, index) : null))}
-        </div>
-        <div className="flex flex-col gap-4">
-          {cases.map((item, index) => (index % 2 === 1 ? renderCaseCard(item, index) : null))}
-        </div>
-      </div>
+      </section>
     </div>
   )
 }
 
 function InsightView({ insights, presets, onTryPreset }) {
+  const [selectedScope, setSelectedScope] = useState('Semua')
+  const [modelMetric, setModelMetric] = useState('r2')
+
   const luxuryPreset = presets.find((item) => item.name === 'Rumah mewah')
   const tinyPreset = presets.find((item) => item.name === 'Rumah mungil')
   const mlr = insights.models.find((m) => m.name.startsWith('MLR')) ?? insights.models[2]
-  const maxR2 = Math.max(...insights.models.map((m) => m.r2), 0.01)
-  const maxCoef = Math.max(...insights.coefficients.map((c) => Math.abs(c.coefficient)), 1)
+  const activeRegion =
+    selectedScope === 'Semua'
+      ? null
+      : (insights.regions.find((item) => item.name === selectedScope) ?? null)
+
+  const activeR2 = activeRegion ? activeRegion.r2 : mlr.r2
+  const activeMae = activeRegion ? activeRegion.mae : mlr.mae
+  const activeRmse = activeRegion ? (activeRegion.rmse ?? mlr.rmse) : mlr.rmse
+  const activeSampleCount = activeRegion ? activeRegion.n : insights.test_n
+
+  const sortedCoefficients = useMemo(
+    () => [...insights.coefficients].sort((a, b) => Math.abs(b.coefficient) - Math.abs(a.coefficient)),
+    [insights.coefficients],
+  )
+  const maxCoef = Math.max(...sortedCoefficients.map((c) => Math.abs(c.coefficient)), 1)
+  const metricMax = Math.max(
+    ...insights.models.map((m) => Math.max(0, m[modelMetric] ?? 0)),
+    0.01,
+  )
 
   const metricCards = [
     {
-      label: 'R² Score (MLR)',
-      value: mlr.r2.toFixed(3).replace('.', ','),
-      note: `${(mlr.r2 * 100).toFixed(1).replace('.', ',')}% variansi dijelaskan`,
+      label: 'Akurasi Model (R²)',
+      value: activeR2.toFixed(3).replace('.', ','),
+      note: `${(Math.max(0, activeR2) * 100).toFixed(1).replace('.', ',')}% variasi harga dijelaskan`,
       bg: 'bg-[#EDE8F8]',
       icon: ChartIcon,
     },
     {
-      label: 'MAE Data Uji',
-      value: rupiah(mlr.mae),
-      note: `Rata-rata error absolut (${insights.test_n} uji)`,
+      label: 'Rata-rata Error (MAE)',
+      value: rupiah(activeMae),
+      note: `Selisih tipikal (${activeSampleCount} data uji)`,
       bg: 'bg-[#E5F5EC]',
       icon: BuildingIcon,
     },
     {
-      label: 'RMSE Data Uji',
-      value: rupiah(mlr.rmse),
-      note: 'Sensitif terhadap outlier rumah mewah',
+      label: 'Error Outlier (RMSE)',
+      value: rupiah(activeRmse),
+      note: activeRegion
+        ? `Median wilayah ${rupiah(activeRegion.median)}`
+        : 'Sensitif terhadap rumah mewah',
       bg: 'bg-[#FAF2DE]',
       icon: LandIcon,
     },
   ]
 
+  const scopeOptions = ['Semua', ...insights.regions.map((r) => r.name)]
+  const metricTabs = [
+    { id: 'r2', label: 'R²', hint: 'Semakin tinggi semakin baik' },
+    { id: 'mae', label: 'MAE', hint: 'Semakin kecil semakin akurat' },
+    { id: 'rmse', label: 'RMSE', hint: 'Semakin kecil semakin stabil pada outlier' },
+  ]
+  const activeMetricTab = metricTabs.find((m) => m.id === modelMetric) ?? metricTabs[0]
+
   return (
-    <div className="space-y-6">
-      {/* Row 1: 3 Pastel Metric Bento Cards */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+    <div className="flex flex-1 flex-col gap-4">
+      {/* Subtle Scope Filter Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs font-medium text-[#6E737D]">
+          Evaluasi pada <span className="tabular font-semibold text-[#141518]">{insights.test_n}</span> data uji ·{' '}
+          <span className="tabular font-semibold text-[#141518]">{insights.train_n ?? 1499}</span> data latih
+        </p>
+        <div
+          className="inline-flex items-center rounded-full bg-[#F6F7F9] p-0.5"
+          role="group"
+          aria-label="Filter metrik berdasarkan wilayah"
+        >
+          {scopeOptions.map((scope) => (
+            <button
+              key={scope}
+              type="button"
+              onClick={() => setSelectedScope(scope)}
+              className={`rounded-full px-3 py-1 text-[11px] font-semibold transition-all ${
+                selectedScope === scope
+                  ? 'bg-white text-[#141518] shadow-[0_1px_3px_rgba(20,21,24,0.08)]'
+                  : 'text-[#6E737D] hover:text-[#141518]'
+              }`}
+            >
+              {scope}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Row 1: 3 Compact Pastel Metric Cards */}
+      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
         {metricCards.map((card) => {
           const Icon = card.icon
           return (
             <article
               key={card.label}
-              className={`${card.bg} flex min-h-[164px] flex-col justify-between rounded-[22px] p-5`}
+              className={`${card.bg} flex min-h-[124px] flex-col justify-between rounded-[20px] p-4.5 transition-transform duration-150 hover:-translate-y-0.5`}
             >
-              <div>
-                <div className="flex items-start justify-between gap-2">
-                  <p className="tabular text-[26px] font-bold leading-none tracking-[-0.02em] text-[#141518]">
-                    {card.value}
-                  </p>
-                  <span className="text-[#9CA3AF]">
-                    <DotsIcon className="h-4 w-4" />
-                  </span>
-                </div>
-                <p className="mt-2 text-xs font-semibold text-[#141518]">{card.label}</p>
+              <div key={`${selectedScope}-${card.value}`} className="value-pop">
+                <p className="tabular text-[24px] font-bold leading-none tracking-[-0.02em] text-[#141518]">
+                  {card.value}
+                </p>
+                <p className="mt-1.5 text-xs font-semibold text-[#141518]">{card.label}</p>
               </div>
-              <div className="mt-5 flex items-center justify-between gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-[13px] bg-white text-[#141518] shadow-[0_2px_8px_rgba(20,21,24,0.05)]">
+              <div className="mt-3.5 flex items-center justify-between gap-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px] bg-white text-[#141518] shadow-[0_2px_6px_rgba(20,21,24,0.05)]">
                   <Icon className="h-4 w-4" />
                 </div>
                 <span className="text-right text-[11px] font-medium text-[#6E737D]">{card.note}</span>
@@ -1393,31 +1976,60 @@ function InsightView({ insights, presets, onTryPreset }) {
         })}
       </div>
 
-      {/* Row 2: Evaluation Charts (7 cols) & Dark Honest Limitations Card (5 cols) */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <div className="space-y-5 lg:col-span-7">
-          {/* Model Comparison + Region Comparison */}
+      {/* Row 2: Evaluation Cards (7 cols) & Dark Honest Limitations Card (5 cols) */}
+      <div className="grid flex-1 grid-cols-1 gap-5 lg:grid-cols-12">
+        <div className="flex flex-col gap-4 lg:col-span-7">
+          {/* Model Comparison + Region Performance */}
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            <section className="rounded-[22px] border border-[#ECEEF2] bg-white p-5">
-              <h2 className="text-[15px] font-bold text-[#141518]">Perbandingan R² Model</h2>
-              <p className="mt-0.5 text-xs text-[#6E737D]">Evaluasi pada {insights.test_n} data uji</p>
-              <div className="mt-4 space-y-3.5">
+            <section className="rounded-[20px] border border-[#ECEEF2] bg-white p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-[14px] font-bold text-[#141518]">Perbandingan Model</h2>
+                <div className="inline-flex shrink-0 rounded-full bg-[#F6F7F9] p-0.5">
+                  {metricTabs.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setModelMetric(item.id)}
+                      className={`rounded-full px-2.5 py-0.5 text-[10.5px] font-semibold transition-all ${
+                        modelMetric === item.id
+                          ? 'bg-white text-[#141518] shadow-[0_1px_2px_rgba(20,21,24,0.08)]'
+                          : 'text-[#6E737D] hover:text-[#141518]'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <p key={modelMetric} className="value-pop mt-1 text-[11px] text-[#6E737D]">
+                {activeMetricTab.hint}
+              </p>
+
+              <div className="mt-4 space-y-3">
                 {insights.models.map((model) => {
                   const isBest = model.name.startsWith('MLR')
+                  const val = model[modelMetric] ?? 0
+                  const displayVal =
+                    modelMetric === 'r2' ? val.toFixed(3).replace('.', ',') : rupiah(val)
                   return (
                     <div key={model.name}>
-                      <div className="flex items-baseline justify-between text-xs">
+                      <div className="flex items-baseline justify-between gap-2 text-xs">
                         <span className={isBest ? 'font-semibold text-[#141518]' : 'text-[#6E737D]'}>
                           {model.name}
                         </span>
-                        <span className="tabular font-bold text-[#141518]">
-                          {model.r2.toFixed(3).replace('.', ',')}
+                        <span
+                          key={`${modelMetric}-${displayVal}`}
+                          className="value-pop tabular shrink-0 font-bold text-[#141518]"
+                        >
+                          {displayVal}
                         </span>
                       </div>
                       <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-[#F6F7F9]">
                         <div
-                          className={`h-full rounded-full ${isBest ? 'bg-[#5B93FF]' : 'bg-[#D1D5DB]'}`}
-                          style={{ width: `${Math.max(4, (model.r2 / maxR2) * 100)}%` }}
+                          className={`bar-smooth h-full rounded-full ${
+                            isBest ? 'bg-[#5B93FF]' : 'bg-[#D1D5DB]'
+                          }`}
+                          style={{ width: `${Math.max(4, (Math.max(0, val) / metricMax) * 100)}%` }}
                         />
                       </div>
                     </div>
@@ -1426,65 +2038,86 @@ function InsightView({ insights, presets, onTryPreset }) {
               </div>
             </section>
 
-            <section className="rounded-[22px] border border-[#ECEEF2] bg-white p-5">
-              <h2 className="text-[15px] font-bold text-[#141518]">Performa per Wilayah</h2>
-              <p className="mt-0.5 text-xs text-[#6E737D]">Tebet jauh lebih homogen dibanding Jaksel</p>
-              <ul className="mt-4 divide-y divide-[#ECEEF2]">
-                {insights.regions.map((region) => (
-                  <li key={region.name} className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
-                    <div className="flex items-center gap-3">
-                      <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#18191C] text-white">
-                        <HomeBadgeIcon className="h-4 w-4" />
-                      </div>
-                      <div>
-                        <p className="text-[13px] font-semibold text-[#141518]">{region.name}</p>
-                        <p className="tabular text-[11px] text-[#6E737D]">
-                          n = {region.n} · MAE {rupiah(region.mae)}
-                        </p>
-                      </div>
-                    </div>
-                    <span
-                      className={`tabular rounded-full px-2.5 py-1 text-[11px] font-bold ${
-                        region.r2 >= 0.7
-                          ? 'bg-[#E5F5EC] text-[#177A50]'
-                          : 'bg-[#FAF2DE] text-[#9A6700]'
+            <section className="rounded-[20px] border border-[#ECEEF2] bg-white p-5">
+              <h2 className="text-[14px] font-bold text-[#141518]">Performa per Wilayah</h2>
+              <p className="mt-0.5 text-[11px] text-[#6E737D]">
+                Klik wilayah untuk memfokuskan metrik di atas
+              </p>
+
+              <div className="mt-3.5 space-y-2.5">
+                {insights.regions.map((region) => {
+                  const isSelected = selectedScope === region.name
+                  return (
+                    <button
+                      key={region.name}
+                      type="button"
+                      onClick={() =>
+                        setSelectedScope((prev) => (prev === region.name ? 'Semua' : region.name))
+                      }
+                      className={`w-full rounded-2xl border p-3 text-left transition-all ${
+                        isSelected
+                          ? 'border-[#18191C] bg-[#F6F7F9]'
+                          : 'border-[#ECEEF2] bg-white hover:border-[#D1D5DB] hover:bg-[#F6F7F9]/50'
                       }`}
                     >
-                      R² {region.r2.toFixed(3).replace('.', ',')}
-                    </span>
-                  </li>
-                ))}
-              </ul>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-[#18191C] text-white">
+                            <HomeBadgeIcon className="h-3.5 w-3.5" />
+                          </div>
+                          <p className="truncate text-[13px] font-semibold text-[#141518]">
+                            {region.name}
+                          </p>
+                        </div>
+                        <span
+                          className={`tabular shrink-0 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                            region.r2 >= 0.7
+                              ? 'bg-[#E5F5EC] text-[#177A50]'
+                              : 'bg-[#FAF2DE] text-[#9A6700]'
+                          }`}
+                        >
+                          R² {region.r2.toFixed(3).replace('.', ',')}
+                        </span>
+                      </div>
+
+                      <div className="mt-2 flex items-center justify-between gap-2 border-t border-[#ECEEF2]/80 pt-2 text-[11px] text-[#6E737D]">
+                        <span className="tabular">{region.n} data uji</span>
+                        <span className="tabular font-semibold text-[#141518]">
+                          MAE {rupiah(region.mae)}
+                        </span>
+                      </div>
+                    </button>
+                  )
+                })}
+              </div>
             </section>
           </div>
 
-          {/* Standardized Coefficients */}
-          <section className="rounded-[22px] border border-[#ECEEF2] bg-white p-5">
+          {/* Feature Impact / Standardized Coefficients */}
+          <section className="flex-1 rounded-[20px] border border-[#ECEEF2] bg-white p-5">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <div>
-                <h2 className="text-[15px] font-bold text-[#141518]">
-                  Koefisien Standar (per 1 Simpangan Baku)
-                </h2>
-                <p className="mt-0.5 text-xs text-[#6E737D]">
-                  Pengaruh masing-masing fitur fisik terhadap taksiran harga.
+                <h2 className="text-[14px] font-bold text-[#141518]">Pengaruh Tiap Fitur</h2>
+                <p className="mt-0.5 text-[11px] text-[#6E737D]">
+                  Perubahan estimasi per 1 simpangan baku, diurutkan dari dampak terbesar.
                 </p>
               </div>
               <div className="flex items-center gap-3 text-[11px] font-medium text-[#6E737D]">
                 <span className="inline-flex items-center gap-1.5">
-                  <i className="h-2 w-2 rounded-full bg-[#22A06B]" /> Signifikan
+                  <i className="h-2 w-2 rounded-full bg-[#22A06B]" /> Berpengaruh nyata
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <i className="h-2 w-2 rounded-full bg-[#D1D5DB]" /> Non-signifikan
+                  <i className="h-2 w-2 rounded-full bg-[#D1D5DB]" /> Belum signifikan
                 </span>
               </div>
             </div>
 
             <div className="mt-4 space-y-3">
-              {insights.coefficients.map((row) => (
-                <div key={row.name} className="grid grid-cols-[110px_1fr_110px] items-center gap-3">
-                  <div>
-                    <p className="text-xs font-semibold text-[#141518]">{row.name}</p>
-                    <p className="text-[10px] text-[#9CA3AF]">{row.significance}</p>
+              {sortedCoefficients.map((row) => (
+                <div key={row.name} className="grid grid-cols-[118px_1fr_92px] items-center gap-3">
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-semibold text-[#141518]">{row.name}</p>
+                    <p className="text-[10.5px] text-[#9CA3AF]">{row.significance}</p>
                   </div>
                   <div className="h-2 overflow-hidden rounded-full bg-[#F6F7F9]">
                     <div
@@ -1496,7 +2129,15 @@ function InsightView({ insights, presets, onTryPreset }) {
                       }}
                     />
                   </div>
-                  <span className="tabular text-right text-xs font-bold text-[#141518]">
+                  <span
+                    className={`tabular text-right text-xs font-bold ${
+                      row.significant
+                        ? row.coefficient >= 0
+                          ? 'text-[#141518]'
+                          : 'text-[#D94E4E]'
+                        : 'text-[#6E737D]'
+                    }`}
+                  >
                     {signed(row.coefficient)}
                   </span>
                 </div>
@@ -1506,7 +2147,7 @@ function InsightView({ insights, presets, onTryPreset }) {
         </div>
 
         {/* Dark Honest Limitations Callout Card */}
-        <section className="relative flex flex-col justify-between overflow-hidden rounded-[24px] bg-[#18191C] p-6 text-white lg:col-span-5">
+        <section className="relative flex flex-col justify-between overflow-hidden rounded-[22px] bg-[#18191C] p-6 text-white lg:col-span-5">
           <svg
             viewBox="0 0 220 180"
             className="pointer-events-none absolute -right-6 -bottom-6 h-44 w-52 opacity-[0.16]"
@@ -1536,47 +2177,47 @@ function InsightView({ insights, presets, onTryPreset }) {
           </svg>
 
           <div className="relative z-10">
-            <h2 className="text-[20px] font-bold leading-snug tracking-[-0.02em]">
+            <h2 className="text-[19px] font-bold leading-snug tracking-[-0.02em]">
               Batasan{' '}
-              <span className="mx-0.5 inline-block -rotate-2 rounded-lg border border-white/30 bg-white/10 px-2.5 py-0.5 text-[15px] font-bold">
+              <span className="mx-0.5 inline-block -rotate-2 rounded-lg border border-white/30 bg-white/10 px-2.5 py-0.5 text-[14px] font-bold">
                 Jujur
               </span>{' '}
               Model
             </h2>
             <p className="mt-2 text-xs leading-relaxed text-white/60">
-              Kejujuran metodologi penting agar audiens memahami kapan estimasi dapat dipercaya dan kapan perlu hati-hati.
+              Hal penting yang perlu diperhatikan agar estimasi dibaca secara proporsional.
             </p>
 
-            <ul className="mt-5 space-y-3.5 text-xs leading-relaxed text-white/75">
+            <ul className="mt-4 space-y-3 text-xs leading-relaxed text-white/75">
               <li className="rounded-2xl bg-white/[0.05] p-3.5">
                 <p className="font-semibold text-white">Harga iklan, bukan transaksi aktual</p>
                 <p className="mt-0.5 text-white/60">
-                  Data bersumber dari harga penawaran listing properti sehingga mencerminkan ekspektasi penjual.
+                  Data bersumber dari harga penawaran listing sehingga mencerminkan ekspektasi penjual.
                 </p>
               </li>
               <li className="rounded-2xl bg-white/[0.05] p-3.5">
                 <p className="font-semibold text-white">Tanpa variabel mikro-lokasi</p>
                 <p className="mt-0.5 text-white/60">
-                  Kelurahan elite, lebar jalan, bebas banjir, dan kondisi renovasi tidak tersedia di dataset.
+                  Kelurahan elite, lebar jalan, bebas banjir, dan kondisi renovasi belum ada di dataset.
                 </p>
               </li>
               <li className="rounded-2xl bg-white/[0.05] p-3.5">
                 <p className="font-semibold text-white">Ekstrem &amp; asumsi linearitas</p>
                 <p className="mt-0.5 text-white/60">
-                  Rumah sangat kecil memicu prediksi mentah negatif, sedangkan rumah mewah di atas Rp 40 M cenderung meleset.
+                  Rumah sangat kecil bisa memicu prediksi negatif, sedangkan rumah mewah di atas Rp 40 M cenderung meleset.
                 </p>
               </li>
             </ul>
           </div>
 
-          <div className="relative z-10 mt-6 flex flex-wrap gap-2.5">
+          <div className="relative z-10 mt-5 flex flex-wrap gap-2.5">
             <button
               type="button"
               onClick={() => onTryPreset(luxuryPreset)}
               disabled={!luxuryPreset}
               className="rounded-full bg-[#BFD8FF] px-5 py-2.5 text-xs font-bold text-[#141518] transition-colors hover:bg-[#D6E6FF] disabled:cursor-not-allowed disabled:opacity-50"
             >
-              Uji Kasus Rumah Mewah
+              Uji Rumah Mewah
             </button>
             <button
               type="button"

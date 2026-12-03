@@ -30,7 +30,9 @@ def presets():
 
 
 @app.get("/api/cases")
-def cases():
+def cases(mode: str = "curated", wilayah: str | None = None, n: int = 4):
+    if mode == "random":
+        return model.sample_cases(wilayah=wilayah, n=max(1, min(8, n)))
     return model.CASES
 
 
